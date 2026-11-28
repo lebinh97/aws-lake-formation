@@ -1,6 +1,6 @@
 # LF layer: which data each role in lf-resources/lf-roles.yml can see
 locals {
-  lf_roles = yamldecode(file("${path.module}/../lf-resources/lf-roles.yml"))
+  lf_roles = yamldecode(file("${path.module}/../../lf-resources/lf-roles.yml"))
 }
 
 # See the database (it has no tags, so it's granted by name)
@@ -10,7 +10,7 @@ resource "aws_lakeformation_permissions" "database" {
   permissions = ["DESCRIBE"]
 
   database {
-    name = aws_glue_catalog_database.main.name
+    name = var.database_name
   }
 }
 

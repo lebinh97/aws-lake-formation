@@ -53,13 +53,13 @@ flowchart LR
 | Piece | File | What it does |
 |---|---|---|
 | Backend + provider | [terraform/common.tf](terraform/common.tf) | State is stored in S3 with a lock file (`use_lockfile`). Each resource name starts with `lf-learn-<env>-<account_id>`. Default tags are added. |
-| Storage | [terraform/s3.tf](terraform/s3.tf) | One private bucket, `...-iceberg-storage`. It holds the Iceberg data and metadata under `<dataset>/<table>/`, plus Athena results under `athena-results/<role>/`. |
-| Catalog | [terraform/glue-database.tf](terraform/glue-database.tf) | One Glue database, `lf_learn_<env>_<account_id>`. The name uses `_` because Glue doesn't allow `-`. |
-| LF settings | [terraform/lf-default-settings.tf](terraform/lf-default-settings.tf) | LF admins are `github-terraform` and the console user. There are no default `IAM_ALLOWED_PRINCIPALS` grants, so LF controls every new table. The bucket is registered in LF with our own `lf-data-access` role. The service-linked role would block `destroy`. |
-| LF-tags | [terraform/lf-tags.tf](terraform/lf-tags.tf) | Creates the tag keys and values listed in `lf-tags.json`. |
-| Reader roles | [terraform/lf-iam-roles.tf](terraform/lf-iam-roles.tf) | Creates one IAM role per entry in `lf-roles.yml`. A role can use Athena only in its own workgroup, read Glue metadata, and call `lakeformation:GetDataAccess`. It has no direct S3 read on table data. |
-| Workgroups | [terraform/athena.tf](terraform/athena.tf) | Creates one Athena workgroup per role, with its own results folder and query history. |
-| LF grants | [terraform/lf-permissions.tf](terraform/lf-permissions.tf) | Each role gets `DESCRIBE` on the database by name. Table permissions are granted with an LF-tag expression: tag keys are ANDed, and the values within a key are ORed. |
+| Storage | [terraform/01-setting-up-lf/s3.tf](terraform/01-setting-up-lf/s3.tf) | One private bucket, `...-iceberg-storage`. It holds the Iceberg data and metadata under `<dataset>/<table>/`, plus Athena results under `athena-results/<role>/`. |
+| Catalog | [terraform/02-create-tables/glue-database.tf](terraform/02-create-tables/glue-database.tf) | One Glue database, `lf_learn_<env>_<account_id>`. The name uses `_` because Glue doesn't allow `-`. |
+| LF settings | [terraform/01-setting-up-lf/lf-default-settings.tf](terraform/01-setting-up-lf/lf-default-settings.tf) | LF admins are `github-terraform` and the console user. There are no default `IAM_ALLOWED_PRINCIPALS` grants, so LF controls every new table. The bucket is registered in LF with our own `lf-data-access` role. The service-linked role would block `destroy`. |
+| LF-tags | [terraform/03-create-and-grant-lf-tags/lf-tags.tf](terraform/03-create-and-grant-lf-tags/lf-tags.tf) | Creates the tag keys and values listed in `lf-tags.json`. |
+| Reader roles | [terraform/03-create-and-grant-lf-tags/lf-iam-roles.tf](terraform/03-create-and-grant-lf-tags/lf-iam-roles.tf) | Creates one IAM role per entry in `lf-roles.yml`. A role can use Athena only in its own workgroup, read Glue metadata, and call `lakeformation:GetDataAccess`. It has no direct S3 read on table data. |
+| Workgroups | [terraform/03-create-and-grant-lf-tags/athena.tf](terraform/03-create-and-grant-lf-tags/athena.tf) | Creates one Athena workgroup per role, with its own results folder and query history. |
+| LF grants | [terraform/03-create-and-grant-lf-tags/lf-permissions.tf](terraform/03-create-and-grant-lf-tags/lf-permissions.tf) | Each role gets `DESCRIBE` on the database by name. Table permissions are granted with an LF-tag expression: tag keys are ANDed, and the values within a key are ORed. |
 | Tables | [scripts/athena_ddl.py](scripts/athena_ddl.py) | Reads each contract. It runs `CREATE TABLE ... TBLPROPERTIES ('table_type'='ICEBERG')` the first time. On later runs it runs `ALTER TABLE ADD / CHANGE / DROP COLUMN` so the table matches the contract. Then it puts the contract's LF-tags on the table and on each column. |
 
 ## Repo layout
@@ -71,8 +71,13 @@ envs/common.tfvars, dev, prod     project_name, region, environment
 lf-resources/lf-roles.yml         reader roles: who can assume them, LF permissions, tag expression
 lf-resources/lf-tags.json         tag keys + allowed values
 scripts/athena_ddl.py             contract -> Iceberg table DDL + LF-tags
-terraform/                        everything else (see table above)
+terraform/                        root: backend, provider, variables, outputs, main.tf
+  01-setting-up-lf/               Iceberg bucket, LF admins, bucket registration
+  02-create-tables/                  Glue database (tables come from scripts/athena_ddl.py)
+  03-create-and-grant-lf-tags/       LF-tags, reader roles, Athena workgroups, LF grants
 ```
+
+Terraform only reads the `.tf` files in `terraform/`, so [terraform/main.tf](terraform/main.tf) calls each sub folder as a module and passes values between them (bucket, database name).
 
 ## Deploy flow
 

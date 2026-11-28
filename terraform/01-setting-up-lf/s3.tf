@@ -1,6 +1,6 @@
 # Holds Iceberg table data (Parquet) + metadata: lf-learn-<env>-<account_id>-iceberg-storage
 resource "aws_s3_bucket" "iceberg" {
-  bucket        = "${local.name_prefix}-iceberg-storage"
+  bucket        = "${var.name_prefix}-iceberg-storage"
   force_destroy = true # lets destroy delete it even when it has files
 }
 

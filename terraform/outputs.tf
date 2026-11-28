@@ -1,8 +1,8 @@
 # Read by the workflow and passed to scripts/athena_ddl.py
 output "glue_database_name" {
-  value = aws_glue_catalog_database.main.name
+  value = module.create_tables.database_name
 }
 
 output "iceberg_bucket" {
-  value = aws_s3_bucket.iceberg.bucket
+  value = module.setting_up_lf.bucket_name
 }
