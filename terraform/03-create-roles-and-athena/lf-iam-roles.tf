@@ -1,4 +1,7 @@
 # Roles come from lf-resources/lf-roles.yml (edit there, not here): lf-learn-<env>-<account_id>-<name>
+locals {
+  lf_roles = yamldecode(file("${path.module}/../../lf-resources/lf-roles.yml"))
+}
 
 resource "aws_iam_role" "lf" {
   for_each    = local.lf_roles
@@ -19,7 +22,7 @@ resource "aws_iam_role" "lf" {
   })
 }
 
-# IAM layer: lets the role call Athena / Glue / LF at all. Which data it sees is decided by LF (lf-permissions.tf)
+# IAM layer: lets the role call Athena / Glue / LF at all. Which data it sees is decided by LF (04-create-and-grant-lf-tags/lf-permissions.tf)
 resource "aws_iam_role_policy" "lf" {
   for_each = local.lf_roles
   name     = "query-with-athena"

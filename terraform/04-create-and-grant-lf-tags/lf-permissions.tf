@@ -6,7 +6,7 @@ locals {
 # See the database (it has no tags, so it's granted by name)
 resource "aws_lakeformation_permissions" "database" {
   for_each    = local.lf_roles
-  principal   = aws_iam_role.lf[each.key].arn
+  principal   = var.role_arns[each.key]
   permissions = ["DESCRIBE"]
 
   database {
@@ -17,7 +17,7 @@ resource "aws_lakeformation_permissions" "database" {
 # Tables + columns whose LF-tags match the role's "tags", e.g. privacy IN (non-PII) AND confidentiality IN (internal)
 resource "aws_lakeformation_permissions" "tables" {
   for_each    = local.lf_roles
-  principal   = aws_iam_role.lf[each.key].arn
+  principal   = var.role_arns[each.key]
   permissions = each.value.permissions
 
   lf_tag_policy {

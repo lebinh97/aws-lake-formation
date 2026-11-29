@@ -23,5 +23,5 @@ variable "bucket_arn" {
 
 variable "database_name" {
   type        = string
-  description = "Glue database the roles can query (create-tables/)"
+  description = "Glue database the roles can query (02-create-database/)"
 }
