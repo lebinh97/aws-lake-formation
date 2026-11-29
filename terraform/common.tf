@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.0"
     }
+    archive = { # zips the Lambda code (05-load-data/lambda.tf)
+      source  = "hashicorp/archive"
+      version = "~> 2.0"
+    }
   }
 
   # State lives in S3. bucket + region differ per account, so they're passed in:

@@ -14,7 +14,7 @@ variable "aws_region" {
 
 variable "bucket_name" {
   type        = string
-  description = "Iceberg bucket (01-setting-up-lf/s3.tf). Athena results go under athena-results/<role>/"
+  description = "Iceberg bucket (01-setting-up-lf-and-s3/s3-iceberg.tf). Athena results go under athena-results/<role>/"
 }
 
 variable "bucket_arn" {

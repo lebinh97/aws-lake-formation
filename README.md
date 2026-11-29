@@ -53,13 +53,14 @@ flowchart LR
 | Piece | File | What it does |
 |---|---|---|
 | Backend + provider | [terraform/common.tf](terraform/common.tf) | State is stored in S3 with a lock file (`use_lockfile`). Each resource name starts with `lf-learn-<env>-<account_id>`. Default tags are added. |
-| Storage | [terraform/01-setting-up-lf/s3.tf](terraform/01-setting-up-lf/s3.tf) | One private bucket, `...-iceberg-storage`. It holds the Iceberg data and metadata under `<dataset>/<table>/`, plus Athena results under `athena-results/<role>/`. |
+| Storage | [terraform/01-setting-up-lf-and-s3/s3-iceberg.tf](terraform/01-setting-up-lf-and-s3/s3-iceberg.tf) | One private bucket, `...-iceberg-storage`. It holds the Iceberg data and metadata under `<dataset>/<table>/`, plus Athena results under `athena-results/<role>/`. |
 | Catalog | [terraform/02-create-database/glue-database.tf](terraform/02-create-database/glue-database.tf) | One Glue database, `lf_learn_<env>_<account_id>`. The name uses `_` because Glue doesn't allow `-`. |
-| LF settings | [terraform/01-setting-up-lf/lf-default-settings.tf](terraform/01-setting-up-lf/lf-default-settings.tf) | LF admins are `github-terraform` and the console user. There are no default `IAM_ALLOWED_PRINCIPALS` grants, so LF controls every new table. The bucket is registered in LF with our own `lf-data-access` role. The service-linked role would block `destroy`. |
+| LF settings | [terraform/01-setting-up-lf-and-s3/lf-default-settings.tf](terraform/01-setting-up-lf-and-s3/lf-default-settings.tf) | LF admins are `github-terraform` and the console user. There are no default `IAM_ALLOWED_PRINCIPALS` grants, so LF controls every new table. The bucket is registered in LF with our own `lf-data-access` role. The service-linked role would block `destroy`. |
 | Reader roles | [terraform/03-create-roles-and-athena/lf-iam-roles.tf](terraform/03-create-roles-and-athena/lf-iam-roles.tf) | Creates one IAM role per entry in `lf-roles.yml`. A role can use Athena only in its own workgroup, read Glue metadata, and call `lakeformation:GetDataAccess`. It has no direct S3 read on table data. |
 | Workgroups | [terraform/03-create-roles-and-athena/athena.tf](terraform/03-create-roles-and-athena/athena.tf) | Creates one Athena workgroup per role, with its own results folder and query history. |
 | LF-tags | [terraform/04-create-and-grant-lf-tags/lf-tags.tf](terraform/04-create-and-grant-lf-tags/lf-tags.tf) | Creates the tag keys and values listed in `lf-tags.json`. |
 | LF grants | [terraform/04-create-and-grant-lf-tags/lf-permissions.tf](terraform/04-create-and-grant-lf-tags/lf-permissions.tf) | Each role gets `DESCRIBE` on the database by name. Table permissions are granted with an LF-tag expression: tag keys are ANDed, and the values within a key are ORed. |
+| Landing + load | [terraform/05-load-data/](terraform/05-load-data/) | A Lambda triggered by `_manifest.json`, a DynamoDB `batches` table (dedup + load history), and a Glue job running as `glue-worker` that MERGEs every `PENDING` batch into Iceberg. See [Loading data](#loading-data). |
 | Tables | [scripts/athena_ddl.py](scripts/athena_ddl.py) | Reads each contract. It runs `CREATE TABLE ... TBLPROPERTIES ('table_type'='ICEBERG')` the first time. On later runs it runs `ALTER TABLE ADD / CHANGE / DROP COLUMN` so the table matches the contract. Then it puts the contract's LF-tags on the table and on each column. |
 
 ## Repo layout
@@ -71,11 +72,15 @@ envs/common.tfvars, dev, prod     project_name, region, environment
 lf-resources/lf-roles.yml         reader roles: who can assume them, LF permissions, tag expression
 lf-resources/lf-tags.json         tag keys + allowed values
 scripts/athena_ddl.py             contract -> Iceberg table DDL + LF-tags
+scripts/gen_test_data.py          writes test-data/batch-0001/ (gitignored) for the load pipeline
+scripts/start_load.py             Lambda: manifest -> PENDING rows -> start Glue
+scripts/load_batches.py           Glue job: PENDING batches -> dedup -> MERGE -> LOADED / FAILED
 terraform/                        root: backend, provider, variables, outputs, main.tf
-  01-setting-up-lf/               Iceberg bucket, LF admins, bucket registration
-  02-create-database/               Glue database (tables come from scripts/athena_ddl.py)
+  01-setting-up-lf-and-s3/        Iceberg, landing, scripts + logs buckets, LF admins, Iceberg bucket registration
+  02-create-database/             Glue database (tables come from scripts/athena_ddl.py)
   03-create-roles-and-athena/     reader roles (IAM) + one Athena workgroup per role
   04-create-and-grant-lf-tags/    LF-tags + LF grants for the roles
+  05-load-data/                   Lambda trigger on the landing bucket, DynamoDB batches, Glue load job
 ```
 
 Terraform only reads the `.tf` files in `terraform/`, so [terraform/main.tf](terraform/main.tf) calls each sub folder as a module and passes values between them (bucket, database name, role ARNs).
@@ -112,6 +117,41 @@ What each role in `lf-roles.yml` can see:
 | `general-users` | SELECT, DESCRIBE | non-PII | internal |
 
 Columns that don't match a role's tags are left out of that role's query results. For example, `general-users` running `SELECT *` gets every column except the PII ones.
+
+## Loading data
+
+For now, only `conversations`, `participants` and `messages` are loaded (`load_tables` in [glue-job.tf](terraform/05-load-data/glue-job.tf)).
+
+```
+ETL team ─► s3://<prefix>-landing/<batch_id>/<table>/part-*.parquet
+            s3://<prefix>-landing/<batch_id>/_manifest.json   (uploaded LAST)
+                 │ S3 event, only on _manifest.json
+                 ▼
+            Lambda start_load ──put (table, batch) PENDING, only if new──► DynamoDB batches
+                 │ start Glue (busy? Lambda errors, AWS retries it in ~1-2 min)       ▲
+                 ▼                                                                   │ read PENDING
+            Glue load_batches (max 1 run, role glue-worker) ─────────────────────────┘ set LOADED / FAILED
+                 │ cast to table columns → latest row per key → MERGE
+                 ▼
+            Iceberg tables
+```
+
+Duplicates are stopped at three levels:
+1. **Same batch twice.** The Lambda's conditional put fails, so the batch is skipped. This holds forever, not just for a time window.
+2. **Same key twice in one batch.** Only the row with the latest `updated_on` is kept.
+3. **Row already in the table.** `MERGE` on the primary key only updates when `updated_on` is newer, so re-loading a batch changes nothing.
+
+The manifest looks like `{"batch_id": "batch-0001", "tables": ["conversations", "participants", "messages"]}`.
+
+**Try it with the test batch** (after a GHA apply; the bucket name is the `landing_bucket` output):
+```bash
+python3 scripts/gen_test_data.py
+aws s3 cp test-data/batch-0001 s3://<landing_bucket>/batch-0001/ --recursive --exclude _manifest.json
+aws s3 cp test-data/batch-0001/_manifest.json s3://<landing_bucket>/batch-0001/_manifest.json
+```
+Then check the `batches` table in DynamoDB, and query in Athena. `messages` should have 5 rows, not 6: `m-3` was sent twice, and only the corrected version is kept.
+
+**Re-running a FAILED batch:** fix the files, set its `status` back to `PENDING` in DynamoDB, and start the Glue job by hand.
 
 ---
 
@@ -366,7 +406,8 @@ One row per item in the chat transcript.
 ## Not built yet
 
 These are left over from the original plan:
-- A Glue 5.0 job that reads the raw JSON, adds `op_*` batch columns and `MERGE`s into the tables by their key columns.
+- Loading the other 5 tables, plus deletes (an `op` column) in the MERGE.
+- An alert when the Glue job dies hard (timeout or out of memory). Its batches stay `PENDING` with no error.
 - Glue Data Quality rulesets built from the contracts' `dq_rules`. A batch fails and an SNS alert is sent before anything is written.
 - `<col>_hashed` columns (SHA-256) for PII, so PII can be joined or counted without showing the value.
 - A recon step that checks Athena `COUNT(*)` per batch against the receipt.
