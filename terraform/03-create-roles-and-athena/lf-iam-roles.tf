@@ -1,8 +1,11 @@
 # Roles come from lf-resources/lf-roles.yml (edit there, not here): lf-learn-<env>-<account_id>-<name>
+locals {
+  lf_roles = yamldecode(file("${path.module}/../../lf-resources/lf-roles.yml"))
+}
 
 resource "aws_iam_role" "lf" {
   for_each    = local.lf_roles
-  name        = "${local.name_prefix}-${each.key}"
+  name        = "${var.name_prefix}-${each.key}"
   description = each.value.description
 
   # Who can become this role: the "assumed_by" service and/or the "test_users" from the YAML
@@ -13,13 +16,13 @@ resource "aws_iam_role" "lf" {
       Action = "sts:AssumeRole"
       Principal = merge(
         try({ Service = each.value.assumed_by }, {}),
-        try({ AWS = [for u in each.value.test_users : "arn:aws:iam::${local.account_id}:user/${u}"] }, {}),
+        try({ AWS = [for u in each.value.test_users : "arn:aws:iam::${var.account_id}:user/${u}"] }, {}),
       )
     }]
   })
 }
 
-# IAM layer: lets the role call Athena / Glue / LF at all. Which data it sees is decided by LF (lf-permissions.tf)
+# IAM layer: lets the role call Athena / Glue / LF at all. Which data it sees is decided by LF (04-create-and-grant-lf-tags/lf-permissions.tf)
 resource "aws_iam_role_policy" "lf" {
   for_each = local.lf_roles
   name     = "query-with-athena"
@@ -42,20 +45,20 @@ resource "aws_iam_role_policy" "lf" {
       { # bucket actions (the bucket itself, not its files)
         Effect   = "Allow"
         Action   = ["s3:GetBucketLocation", "s3:ListBucket"]
-        Resource = aws_s3_bucket.iceberg.arn
+        Resource = var.bucket_arn
       },
       { # file actions: only this role's query results
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject"]
-        Resource = "${aws_s3_bucket.iceberg.arn}/athena-results/${each.key}/*"
+        Resource = "${var.bucket_arn}/athena-results/${each.key}/*"
       },
       { # read table definitions
         Effect = "Allow"
         Action = ["glue:GetDatabase", "glue:GetDatabases", "glue:GetTable", "glue:GetTables"]
         Resource = [
-          "arn:aws:glue:${var.aws_region}:${local.account_id}:catalog",
-          "arn:aws:glue:${var.aws_region}:${local.account_id}:database/${aws_glue_catalog_database.main.name}",
-          "arn:aws:glue:${var.aws_region}:${local.account_id}:table/${aws_glue_catalog_database.main.name}/*",
+          "arn:aws:glue:${var.aws_region}:${var.account_id}:catalog",
+          "arn:aws:glue:${var.aws_region}:${var.account_id}:database/${var.database_name}",
+          "arn:aws:glue:${var.aws_region}:${var.account_id}:table/${var.database_name}/*",
         ]
       },
       { # ask LF for temporary credentials to read the table files

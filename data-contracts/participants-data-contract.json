@@ -1,22 +1,22 @@
 {
-  "dataset": "customer",
-  "tablename": "users",
-  "description": "One row per user (buyer)",
+  "dataset": "contact_center",
+  "tablename": "participants",
+  "description": "One row per person or bot in a conversation. Points to customers or agents depending on the role",
   "change_data_capture": {
     "cdc_type": "upsert"
   },
   "lf_tags": {
-    "privacy": "PII",
+    "privacy": "non-PII",
     "confidentiality": "internal"
   },
   "columns": [
     {
-      "name": "user_id",
+      "name": "participant_id",
       "type": "string",
       "nullable": false,
       "primary_key": true,
       "partition": null,
-      "description": "User ID, same as orders.buyer_id",
+      "description": "Connect participant ID",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -24,77 +24,12 @@
       "dq_rules": null
     },
     {
-      "name": "full_name",
+      "name": "conversation_id",
       "type": "string",
-      "nullable": true,
+      "nullable": false,
       "primary_key": false,
       "partition": null,
-      "description": "User full name",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "email",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Email address",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "phone",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Phone number",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "address",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Home address",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "date_of_birth",
-      "type": "date",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Date of birth",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "confidential"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "country",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Country code, e.g. VN",
+      "description": "FK -> conversations.conversation_id",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -102,12 +37,90 @@
       "dq_rules": null
     },
     {
-      "name": "signup_timestamp",
+      "name": "participant_role",
+      "type": "string",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "CUSTOMER, AGENT, SUPERVISOR, CUSTOM_BOT, SYSTEM",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "customer_id",
+      "type": "string",
+      "nullable": true,
+      "primary_key": false,
+      "partition": null,
+      "description": "Set only when role = CUSTOMER, FK -> customers.customer_id",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "agent_id",
+      "type": "string",
+      "nullable": true,
+      "primary_key": false,
+      "partition": null,
+      "description": "Set only when role = AGENT / SUPERVISOR, FK -> agents.agent_id",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "display_name",
+      "type": "string",
+      "nullable": true,
+      "primary_key": false,
+      "partition": null,
+      "description": "Name shown in the chat window",
+      "lf_tags": {
+        "privacy": "PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "joined_at",
+      "type": "timestamp",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "When the participant joined (UTC)",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "left_at",
       "type": "timestamp",
       "nullable": true,
       "primary_key": false,
       "partition": null,
-      "description": "When the user signed up (UTC)",
+      "description": "When the participant left (UTC)",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "updated_on",
+      "type": "timestamp",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "Last change in the source (UTC), used for CDC",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"

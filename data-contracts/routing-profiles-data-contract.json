@@ -1,7 +1,7 @@
 {
-  "dataset": "catalog",
-  "tablename": "products",
-  "description": "One row per product (SKU)",
+  "dataset": "contact_center",
+  "tablename": "routing_profiles",
+  "description": "One row per routing profile: which queues an agent takes chats from, and how many at once",
   "change_data_capture": {
     "cdc_type": "upsert"
   },
@@ -11,12 +11,12 @@
   },
   "columns": [
     {
-      "name": "sku_id",
+      "name": "routing_profile_id",
       "type": "string",
       "nullable": false,
       "primary_key": true,
       "partition": null,
-      "description": "Product SKU",
+      "description": "Connect routing profile ID",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -24,12 +24,12 @@
       "dq_rules": null
     },
     {
-      "name": "product_name",
+      "name": "routing_profile_name",
       "type": "string",
       "nullable": false,
       "primary_key": false,
       "partition": null,
-      "description": "Product name",
+      "description": "Profile name, e.g. tier1-billing",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -37,12 +37,25 @@
       "dq_rules": null
     },
     {
-      "name": "category",
+      "name": "chat_concurrency",
+      "type": "int",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "Chats an agent can handle at the same time (1-10)",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "default_outbound_queue_id",
       "type": "string",
       "nullable": true,
       "primary_key": false,
       "partition": null,
-      "description": "Product category",
+      "description": "FK -> queues.queue_id",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -50,51 +63,12 @@
       "dq_rules": null
     },
     {
-      "name": "list_price",
-      "type": "decimal(10,2)",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Price shown to buyers",
-      "lf_tags": {
-        "privacy": "non-PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "unit_cost",
-      "type": "decimal(10,2)",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "What one unit costs us",
-      "lf_tags": {
-        "privacy": "non-PII",
-        "confidentiality": "confidential"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "supplier_name",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Who supplies the product",
-      "lf_tags": {
-        "privacy": "non-PII",
-        "confidentiality": "confidential"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "created_at",
+      "name": "updated_on",
       "type": "timestamp",
-      "nullable": true,
+      "nullable": false,
       "primary_key": false,
       "partition": null,
-      "description": "When the product was added (UTC)",
+      "description": "Last change in the source (UTC), used for CDC",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"

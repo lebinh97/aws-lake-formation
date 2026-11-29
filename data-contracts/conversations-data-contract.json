@@ -1,7 +1,7 @@
 {
-  "dataset": "sales",
-  "tablename": "orders",
-  "description": "One row per order line",
+  "dataset": "contact_center",
+  "tablename": "conversations",
+  "description": "One row per chat contact. A transfer creates a new row pointing back via previous_conversation_id",
   "change_data_capture": {
     "cdc_type": "upsert"
   },
@@ -11,12 +11,12 @@
   },
   "columns": [
     {
-      "name": "order_id",
+      "name": "conversation_id",
       "type": "string",
       "nullable": false,
       "primary_key": true,
       "partition": null,
-      "description": "Order ID",
+      "description": "Connect contact ID",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -24,25 +24,12 @@
       "dq_rules": null
     },
     {
-      "name": "sku_id",
+      "name": "initial_conversation_id",
       "type": "string",
       "nullable": false,
-      "primary_key": true,
-      "partition": null,
-      "description": "Product SKU",
-      "lf_tags": {
-        "privacy": "non-PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "quantity",
-      "type": "int",
-      "nullable": false,
       "primary_key": false,
       "partition": null,
-      "description": "Quantity ordered",
+      "description": "First leg of the chat, FK -> conversations.conversation_id",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -50,38 +37,12 @@
       "dq_rules": null
     },
     {
-      "name": "unit_price",
-      "type": "decimal(10,2)",
-      "nullable": false,
-      "primary_key": false,
-      "partition": null,
-      "description": "Price per unit",
-      "lf_tags": {
-        "privacy": "non-PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "total_price",
-      "type": "decimal(10,2)",
-      "nullable": false,
-      "primary_key": false,
-      "partition": null,
-      "description": "quantity * unit_price - discount",
-      "lf_tags": {
-        "privacy": "non-PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "discount",
-      "type": "decimal(10,2)",
+      "name": "previous_conversation_id",
+      "type": "string",
       "nullable": true,
       "primary_key": false,
       "partition": null,
-      "description": "Discount amount",
+      "description": "Leg this one was transferred from, null on the first leg",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -89,12 +50,77 @@
       "dq_rules": null
     },
     {
-      "name": "order_timestamp",
+      "name": "queue_id",
+      "type": "string",
+      "nullable": true,
+      "primary_key": false,
+      "partition": null,
+      "description": "Queue this leg waited in, FK -> queues.queue_id",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "initiation_method",
+      "type": "string",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "API, TRANSFER, QUEUE_TRANSFER",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "channel",
+      "type": "string",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "Always CHAT for now",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "priority",
+      "type": "int",
+      "nullable": true,
+      "primary_key": false,
+      "partition": null,
+      "description": "Routing priority actually used",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "QUEUED, CONNECTED, ENDED",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "initiated_at",
       "type": "timestamp",
       "nullable": false,
       "primary_key": false,
       "partition": "day",
-      "description": "When the order was placed (UTC)",
+      "description": "When the chat leg started (UTC)",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -102,12 +128,12 @@
       "dq_rules": null
     },
     {
-      "name": "buyer_id",
-      "type": "string",
-      "nullable": false,
+      "name": "enqueued_at",
+      "type": "timestamp",
+      "nullable": true,
       "primary_key": false,
       "partition": null,
-      "description": "Buyer ID",
+      "description": "When the chat entered the queue (UTC)",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -115,51 +141,12 @@
       "dq_rules": null
     },
     {
-      "name": "buyer_phone",
-      "type": "string",
+      "name": "agent_connected_at",
+      "type": "timestamp",
       "nullable": true,
       "primary_key": false,
       "partition": null,
-      "description": "Buyer phone number",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "buyer_address",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Buyer delivery address",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "buyer_note",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Free-text note from the buyer",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "tracking_id",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Shipment tracking ID",
+      "description": "When an agent joined (UTC)",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
@@ -167,51 +154,64 @@
       "dq_rules": null
     },
     {
-      "name": "driver_phone_no",
-      "type": "string",
+      "name": "first_agent_response_at",
+      "type": "timestamp",
       "nullable": true,
       "primary_key": false,
       "partition": null,
-      "description": "Delivery driver phone number",
-      "lf_tags": {
-        "privacy": "PII",
-        "confidentiality": "internal"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "platform_commission",
-      "type": "decimal(10,2)",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Commission taken by the platform",
+      "description": "First agent message (UTC), checked against queues.sla_first_response_seconds",
       "lf_tags": {
         "privacy": "non-PII",
-        "confidentiality": "confidential"
-      },
-      "dq_rules": null
-    },
-    {
-      "name": "buyer_feedback",
-      "type": "string",
-      "nullable": true,
-      "primary_key": false,
-      "partition": null,
-      "description": "Free-text feedback from the buyer after delivery",
-      "lf_tags": {
-        "privacy": "PII",
         "confidentiality": "internal"
       },
       "dq_rules": null
     },
     {
-      "name": "buyer_rating",
+      "name": "disconnected_at",
+      "type": "timestamp",
+      "nullable": true,
+      "primary_key": false,
+      "partition": null,
+      "description": "When the chat leg ended (UTC)",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "disconnect_reason",
+      "type": "string",
+      "nullable": true,
+      "primary_key": false,
+      "partition": null,
+      "description": "CUSTOMER_DISCONNECT, AGENT_DISCONNECT, EXPIRED, TRANSFERRED",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "csat_score",
       "type": "int",
       "nullable": true,
       "primary_key": false,
       "partition": null,
-      "description": "Buyer rating of the order, 1-5",
+      "description": "Post-chat survey score 1-5, null if not answered",
+      "lf_tags": {
+        "privacy": "non-PII",
+        "confidentiality": "internal"
+      },
+      "dq_rules": null
+    },
+    {
+      "name": "updated_on",
+      "type": "timestamp",
+      "nullable": false,
+      "primary_key": false,
+      "partition": null,
+      "description": "Last change in the source (UTC), used for CDC",
       "lf_tags": {
         "privacy": "non-PII",
         "confidentiality": "internal"
