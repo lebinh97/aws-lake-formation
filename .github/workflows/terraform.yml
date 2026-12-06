@@ -93,7 +93,7 @@ jobs:
           role-to-assume: ${{ needs.get_account_id.outputs.role_arn }}
           aws-region: ${{ env.AWS_REGION }}
       - run: pip install --quiet boto3
-      - run: python3 scripts/athena_ddl.py "${{ fromJSON(needs.apply.outputs.tf).glue_database_name }}" "${{ fromJSON(needs.apply.outputs.tf).iceberg_bucket }}"
+      - run: python3 scripts/athena/athena_ddl.py "${{ fromJSON(needs.apply.outputs.tf).glue_database_name }}" "${{ fromJSON(needs.apply.outputs.tf).iceberg_bucket }}"
 
   destroy:
     name: Terraform destroy

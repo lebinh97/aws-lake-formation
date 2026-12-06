@@ -1,7 +1,8 @@
 """Triggered by S3 when <batch_id>/_manifest.json lands in the landing bucket.
 
-1. Read the manifest: {"batch_id": "batch-0001", "tables": ["conversations", "participants", "messages"]}
-2. For each table: add a PENDING row to DynamoDB, only if (table, batch) isn't there yet = dedup
+1. Read the batch manifest: {"batch_id": "batch-20261206093512", "tables": {"messages": {"status": "SUCCESS", "row_count": 26}, ...}}
+   (<batch_id>/<table>/_manifest.json also fires this Lambda, and is skipped)
+2. For each SUCCESS table: add a PENDING row to DynamoDB, only if (table, batch) isn't there yet = dedup
 3. If anything is PENDING: start the Glue job (it loads ALL pending batches)
 """
 import json
@@ -54,15 +55,21 @@ def handler(event, context):
 
     for record in event["Records"]:
         bucket = record["s3"]["bucket"]["name"]
-        key = unquote_plus(record["s3"]["object"]["key"])  # e.g. batch-0001/_manifest.json
-        batch_folder = key.rsplit("/", 1)[0]               # e.g. batch-0001
+        key = unquote_plus(record["s3"]["object"]["key"])  # e.g. batch-20261206093512/_manifest.json
+        batch_folder, _ = key.rsplit("/", 1)               # e.g. batch-20261206093512
+        if "/" in batch_folder:
+            print(f"{key}: table manifest, skipped (only the batch manifest starts a load)")
+            continue
 
         manifest = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
         batch_id = manifest["batch_id"]
 
-        for table in manifest["tables"]:
+        for table, info in manifest["tables"].items():
             if table not in TABLES:
                 print(f"{table} {batch_id}: not a table this pipeline loads, skipped")
+                continue
+            if info["status"] != "SUCCESS":
+                print(f"{table} {batch_id}: status {info['status']}, skipped")
                 continue
             if add_pending(table, batch_id, f"s3://{bucket}/{batch_folder}/{table}/"):
                 needs_load = True

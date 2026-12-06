@@ -1,7 +1,7 @@
-# Lambda (scripts/start_load.py): _manifest.json lands -> PENDING rows in DynamoDB -> start Glue
+# Lambda (scripts/lambda/start_load.py): _manifest.json lands -> PENDING rows in DynamoDB -> start Glue
 data "archive_file" "start_load" {
   type        = "zip"
-  source_file = "${path.module}/../../scripts/start_load.py"
+  source_file = "${path.module}/../../scripts/lambda/start_load.py"
   output_path = "${path.root}/.terraform/build/start_load.zip"
 }
 

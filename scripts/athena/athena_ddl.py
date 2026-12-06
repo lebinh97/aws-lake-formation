@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create or update Iceberg tables in Athena from data-contracts/*-data-contract.json.
 
-Usage: python3 scripts/athena_ddl.py <database> <bucket> [--dry-run]
+Usage: python3 scripts/athena/athena_ddl.py <database> <bucket> [--dry-run]
 """
 import glob
 import json

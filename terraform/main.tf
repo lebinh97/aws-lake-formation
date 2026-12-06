@@ -8,7 +8,7 @@ module "setting_up_lf" {
   account_id  = local.account_id
 }
 
-# 2. Glue database (the tables themselves are created by scripts/athena_ddl.py)
+# 2. Glue database (the tables themselves are created by scripts/athena/athena_ddl.py)
 module "create_database" {
   source      = "./02-create-database"
   name_prefix = local.name_prefix

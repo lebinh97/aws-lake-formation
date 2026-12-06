@@ -1,6 +1,6 @@
-# Glue job (scripts/load_batches.py): PENDING batches -> dedup -> MERGE into Iceberg -> LOADED / FAILED
+# Glue job (scripts/glue/load_batches.py): PENDING batches -> dedup -> MERGE into Iceberg -> LOADED / FAILED
 locals {
-  load_tables = ["conversations", "participants", "messages"]
+  load_tables = ["customers", "conversations", "participants", "messages"]
 
   # { messages = ["message_id"], ... } from the data contracts
   primary_keys = {
@@ -15,8 +15,8 @@ locals {
 resource "aws_s3_object" "load_batches_script" {
   bucket = var.scripts_bucket_name
   key    = "glue/load_batches.py"
-  source = "${path.module}/../../scripts/load_batches.py"
-  etag   = filemd5("${path.module}/../../scripts/load_batches.py") # re-upload on change
+  source = "${path.module}/../../scripts/glue/load_batches.py"
+  etag   = filemd5("${path.module}/../../scripts/glue/load_batches.py") # re-upload on change
 }
 
 resource "aws_glue_job" "load_batches" {
