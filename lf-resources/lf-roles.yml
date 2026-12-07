@@ -18,6 +18,7 @@ admin:
   description: Reads everything
   test_users:
     - test-admin
+    - test1
   permissions: [SELECT, DESCRIBE]
   tags:
     privacy: [non-PII, PII]

@@ -146,12 +146,13 @@ A batch is named `batch-<yyyymmddhhmmss>`, so sorting by `batch_id` = oldest fir
 - `<batch_id>/<table>.receipt.json`: `{"batch_id": ..., "table": "messages", "files": ["messages.parquet"], "row_count": 26}`
 - `<batch_id>/_receipt.json`: `{"batch_id": ..., "tables": {"messages": {"status": "SUCCESS", "row_count": 26}, ...}}`. Only `SUCCESS` tables are loaded. A table whose receipt or files are still missing after 3 retries (5s apart) is set to `FAILED`.
 
-**Try it with test batches** (after a GHA apply; the bucket name is the `landing_bucket` output). `test-data/gen_test_data.py` (gitignored) writes the batches, and with a bucket also uploads them: parquet first, then table receipts, then `_receipt.json` last. Change `SEED` / `N_BATCHES` at its top for other data:
+**Try it with test batches** (after a GHA apply). The scripts are in `test-data/` (gitignored):
 ```bash
-python3 test-data/gen_test_data.py                    # write only
-python3 test-data/gen_test_data.py <landing_bucket>   # write + upload
-python3 test-data/show_batch.py                       # first rows of each parquet in the newest batch
+python3 test-data/01_gen_test_data.py 20261207090000   # 3 batches: batch-20261207090000, -100000, -110000
+python3 test-data/02_read_test_data.py                 # first rows of each parquet in the newest batch
+python3 test-data/03_load_test_data.py                 # upload: parquet, then table receipts, then _receipt.json LAST
 ```
+`03` uploads to the bucket in its `BUCKET` line (`landing_bucket` output). Change `SEED` / `N_BATCHES` at the top of `01` for other data.
 Then check the `batches` table in DynamoDB, and query in Athena. Each batch has one message twice (older version first), so `messages` gets 1 row less per batch than the file has. Customers that come back in a later batch are updated, not duplicated.
 
 **Re-running a FAILED batch:** fix the files, set its `status` back to `PENDING` in DynamoDB, and start the Glue job by hand with the job parameter `--BATCH_ID <batch_id>`.
