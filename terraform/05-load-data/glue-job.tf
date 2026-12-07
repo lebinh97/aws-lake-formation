@@ -1,4 +1,4 @@
-# Glue job (scripts/glue/load_batches.py): PENDING batches -> dedup -> MERGE into Iceberg -> LOADED / FAILED
+# Glue job (scripts/glue/load_batches.py): one batch (--BATCH_ID) -> dedup -> MERGE into Iceberg -> LOADED / FAILED
 locals {
   load_tables = ["customers", "conversations", "participants", "messages"]
 
@@ -30,9 +30,12 @@ resource "aws_glue_job" "load_batches" {
     script_location = "s3://${var.scripts_bucket_name}/${aws_s3_object.load_batches_script.key}"
   }
 
+  # One run per batch (--BATCH_ID from the Lambda), one at a time so two MERGEs never hit the same table.
+  # A run started while another is busy waits in the queue instead of failing.
   execution_property {
-    max_concurrent_runs = 1 # one run loads all PENDING batches
+    max_concurrent_runs = 1
   }
+  job_run_queuing_enabled = true
 
   default_arguments = {
     "--datalake-formats"      = "iceberg"
@@ -92,7 +95,7 @@ resource "aws_iam_role_policy" "load_batches" {
       },
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:Query", "dynamodb:UpdateItem"]
+        Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.batches.arn
       },
     ]

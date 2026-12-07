@@ -1,87 +1,110 @@
-"""Triggered by S3 when <batch_id>/_manifest.json lands in the landing bucket.
+"""S3 trigger on <batch_id>/_receipt.json. One flat folder per batch:
+  <batch_id>/customers.parquet, customers.receipt.json, ... (x4 tables), _receipt.json (uploaded LAST)
 
-1. Read the batch manifest: {"batch_id": "batch-20261206093512", "tables": {"messages": {"status": "SUCCESS", "row_count": 26}, ...}}
-   (<batch_id>/<table>/_manifest.json also fires this Lambda, and is skipped)
-2. For each SUCCESS table: add a PENDING row to DynamoDB, only if (table, batch) isn't there yet = dedup
-3. If anything is PENDING: start the Glue job (it loads ALL pending batches)
+1. Read the batch receipt: which tables are SUCCESS and loaded by this pipeline
+   {"batch_id": "batch-20261206093512", "tables": {"messages": {"status": "SUCCESS", "row_count": 26}, ...}}
+2. Check S3: each <table>.receipt.json is there, and every file it lists is there.
+   Missing -> wait POLL_WAIT s and check again, up to POLL_RETRIES times (the upload may still be running)
+3. DynamoDB: complete table -> PENDING + its file paths, still missing after the retries -> FAILED + what's missing
+4. Anything PENDING -> start one Glue run for this batch, with --BATCH_ID <batch_id>
 """
 import json
 import os
+import time
 from datetime import datetime, timezone
 from urllib.parse import unquote_plus
 
 import boto3
 
 s3 = boto3.client("s3")
-dynamodb = boto3.client("dynamodb")
 glue = boto3.client("glue")
-
-BATCHES_TABLE = os.environ["BATCHES_TABLE"]
+batches = boto3.resource("dynamodb").Table(os.environ["BATCHES_TABLE"])
 GLUE_JOB = os.environ["GLUE_JOB"]
-TABLES = os.environ["TABLES"].split(",")
+TABLES = os.environ["TABLES"].split(",")  # tables this pipeline loads
+
+POLL_RETRIES = 3
+POLL_WAIT = 5  # seconds; Lambda timeout in lambda.tf must cover POLL_RETRIES * POLL_WAIT
 
 
-def add_pending(table, batch_id, s3_path):
-    """Add a PENDING row. Returns True if the batch still needs loading."""
+def read_json(bucket, key):
+    return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+
+
+def check_files(bucket, batch_folder, tables):
+    """Phase 2: per table, its receipt + every file it lists must be in the batch folder.
+    Returns ({table: [s3 paths]} for complete tables, {table: [missing keys]})."""
+    found = {o["Key"] for o in s3.list_objects_v2(Bucket=bucket, Prefix=f"{batch_folder}/").get("Contents", [])}
+    complete, missing = {}, {}
+    for table in tables:
+        receipt_key = f"{batch_folder}/{table}.receipt.json"
+        if receipt_key not in found:
+            missing[table] = [receipt_key]
+            continue
+        keys = [f"{batch_folder}/{f}" for f in read_json(bucket, receipt_key)["files"]]
+        if absent := [k for k in keys if k not in found]:
+            missing[table] = absent
+        else:
+            complete[table] = [f"s3://{bucket}/{k}" for k in keys]
+    return complete, missing
+
+
+def put_row(table, batch_id, status, **fields):
+    """Phase 3: write only if new, or still PENDING (an earlier try couldn't start Glue).
+    LOADED / FAILED rows are never overwritten = the same batch can't load twice."""
     try:
-        dynamodb.put_item(
-            TableName=BATCHES_TABLE,
-            Item={
-                "table_name": {"S": table},
-                "batch_id": {"S": batch_id},
-                "status": {"S": "PENDING"},
-                "s3_path": {"S": s3_path},
-                "created_at": {"S": datetime.now(timezone.utc).isoformat()},
-            },
-            # Check + write in one step: two events for the same batch can't both get in
-            ConditionExpression="attribute_not_exists(table_name)",
+        batches.put_item(
+            Item={"table_name": table, "batch_id": batch_id, "status": status,
+                  "created_at": datetime.now(timezone.utc).isoformat(), **fields},
+            ConditionExpression="attribute_not_exists(batch_id) OR #s = :p",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":p": "PENDING"},
         )
-        print(f"{table} {batch_id}: new -> PENDING")
-        return True
-
-    except dynamodb.exceptions.ConditionalCheckFailedException:
-        # Seen before. Still PENDING = an earlier try didn't manage to start Glue -> start it again
-        item = dynamodb.get_item(
-            TableName=BATCHES_TABLE,
-            Key={"table_name": {"S": table}, "batch_id": {"S": batch_id}},
-        )["Item"]
-        status = item["status"]["S"]
-        print(f"{table} {batch_id}: already {status}")
+        print(f"{table} {batch_id}: {status} {fields}")
         return status == "PENDING"
+    except batches.meta.client.exceptions.ConditionalCheckFailedException:
+        print(f"{table} {batch_id}: already LOADED or FAILED, skipped")
+        return False
+
+
+def handle_batch(bucket, key):
+    """Phases 1-3 for one batch receipt. Returns the batch_id if something is PENDING, else None."""
+    batch_folder = key.rsplit("/", 1)[0]  # batch-20261206093512/_receipt.json -> batch-20261206093512
+
+    # 1. Batch receipt -> tables to load
+    receipt = read_json(bucket, key)
+    batch_id = receipt["batch_id"]
+    tables = []
+    for table, info in receipt["tables"].items():
+        if table in TABLES and info["status"] == "SUCCESS":
+            tables.append(table)
+        else:
+            print(f"{table} {batch_id}: skipped (not loaded here, or status {info['status']})")
+
+    # 2. Poll until every table receipt + data file is in S3, or the retries run out
+    for attempt in range(POLL_RETRIES + 1):
+        complete, missing = check_files(bucket, batch_folder, tables)
+        if not missing or attempt == POLL_RETRIES:
+            break
+        print(f"{batch_id}: missing {missing}, retry {attempt + 1}/{POLL_RETRIES} in {POLL_WAIT}s")
+        time.sleep(POLL_WAIT)
+
+    # 3. DynamoDB rows
+    needs_load = False
+    for table, files in complete.items():
+        if put_row(table, batch_id, "PENDING", s3_files=files):
+            needs_load = True
+    for table, absent in missing.items():
+        put_row(table, batch_id, "FAILED", error=f"missing after {POLL_RETRIES} retries: {absent}")
+    return batch_id if needs_load else None
 
 
 def handler(event, context):
-    needs_load = False
-
+    # S3 puts the uploaded file in the event: Records[].s3.object.key = batch-20261206093512/_receipt.json
     for record in event["Records"]:
-        bucket = record["s3"]["bucket"]["name"]
-        key = unquote_plus(record["s3"]["object"]["key"])  # e.g. batch-20261206093512/_manifest.json
-        batch_folder, _ = key.rsplit("/", 1)               # e.g. batch-20261206093512
-        if "/" in batch_folder:
-            print(f"{key}: table manifest, skipped (only the batch manifest starts a load)")
-            continue
+        key = unquote_plus(record["s3"]["object"]["key"])
+        batch_id = handle_batch(record["s3"]["bucket"]["name"], key)
 
-        manifest = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
-        batch_id = manifest["batch_id"]
-
-        for table, info in manifest["tables"].items():
-            if table not in TABLES:
-                print(f"{table} {batch_id}: not a table this pipeline loads, skipped")
-                continue
-            if info["status"] != "SUCCESS":
-                print(f"{table} {batch_id}: status {info['status']}, skipped")
-                continue
-            if add_pending(table, batch_id, f"s3://{bucket}/{batch_folder}/{table}/"):
-                needs_load = True
-
-    if not needs_load:
-        print("Nothing to load")
-        return
-
-    try:
-        run_id = glue.start_job_run(JobName=GLUE_JOB)["JobRunId"]
-        print(f"Started {GLUE_JOB}: {run_id}")
-    except glue.exceptions.ConcurrentRunsExceededException:
-        # A run is busy. It re-checks for PENDING batches before it ends, so it will usually pick this up.
-        # Raise anyway so AWS retries this Lambda in ~1-2 min, in case that run had already done its last check.
-        raise RuntimeError(f"{GLUE_JOB} is already running, retrying later")
+        # 4. One Glue run for this batch. Another batch still loading? Glue queues this run (glue-job.tf)
+        if batch_id:
+            run_id = glue.start_job_run(JobName=GLUE_JOB, Arguments={"--BATCH_ID": batch_id})["JobRunId"]
+            print(f"{batch_id}: started {GLUE_JOB} run {run_id}")

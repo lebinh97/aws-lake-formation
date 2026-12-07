@@ -1,4 +1,4 @@
-# Lambda (scripts/lambda/start_load.py): _manifest.json lands -> PENDING rows in DynamoDB -> start Glue
+# Lambda (scripts/lambda/start_load.py): _receipt.json lands -> PENDING rows in DynamoDB -> start Glue
 data "archive_file" "start_load" {
   type        = "zip"
   source_file = "${path.module}/../../scripts/lambda/start_load.py"
@@ -36,7 +36,7 @@ resource "aws_s3_bucket_notification" "landing" {
   lambda_function {
     lambda_function_arn = aws_lambda_function.start_load.arn
     events              = ["s3:ObjectCreated:*"]
-    filter_suffix       = "_manifest.json"
+    filter_suffix       = "_receipt.json"
   }
 
   depends_on = [aws_lambda_permission.s3]
@@ -72,9 +72,14 @@ resource "aws_iam_role_policy" "start_load" {
         Action   = "s3:GetObject"
         Resource = "${var.landing_bucket_arn}/*"
       },
+      { # check which data files of a batch are uploaded yet
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = var.landing_bucket_arn
+      },
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:PutItem", "dynamodb:GetItem"]
+        Action   = "dynamodb:PutItem"
         Resource = aws_dynamodb_table.batches.arn
       },
       {

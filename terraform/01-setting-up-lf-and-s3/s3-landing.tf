@@ -1,6 +1,6 @@
 # Landing bucket (raw files, NOT registered in LF): the ETL team drops raw parquet here, one folder per batch
-#   <batch_id>/<table>/part-*.parquet
-#   <batch_id>/_manifest.json      <- uploaded LAST, it's what triggers the load (05-load-data/lambda.tf)
+#   <batch_id>/<table>.parquet + <table>.receipt.json   (x4 tables, one flat folder)
+#   <batch_id>/_receipt.json      <- uploaded LAST, it's what triggers the load (05-load-data/lambda.tf)
 resource "aws_s3_bucket" "landing" {
   bucket        = "${var.name_prefix}-landing"
   force_destroy = true # lets terraform destroy delete it with files inside

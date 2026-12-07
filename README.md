@@ -60,7 +60,7 @@ flowchart LR
 | Workgroups | [terraform/03-create-roles-and-athena/athena.tf](terraform/03-create-roles-and-athena/athena.tf) | Creates one Athena workgroup per role, with its own results folder and query history. |
 | LF-tags | [terraform/04-create-and-grant-lf-tags/lf-tags.tf](terraform/04-create-and-grant-lf-tags/lf-tags.tf) | Creates the tag keys and values listed in `lf-tags.json`. |
 | LF grants | [terraform/04-create-and-grant-lf-tags/lf-permissions.tf](terraform/04-create-and-grant-lf-tags/lf-permissions.tf) | Each role gets `DESCRIBE` on the database by name. Table permissions are granted with an LF-tag expression: tag keys are ANDed, and the values within a key are ORed. |
-| Landing + load | [terraform/05-load-data/](terraform/05-load-data/) | A Lambda triggered by `_manifest.json`, a DynamoDB `batches` table (dedup + load history), and a Glue job running as `glue-worker` that MERGEs every `PENDING` batch into Iceberg. See [Loading data](#loading-data). |
+| Landing + load | [terraform/05-load-data/](terraform/05-load-data/) | A Lambda triggered by `_receipt.json`, a DynamoDB `batches` table (dedup + load history), and a Glue job running as `glue-worker` that MERGEs one batch per run (`--BATCH_ID` from the Lambda) into Iceberg. See [Loading data](#loading-data). |
 | Tables | [scripts/athena/athena_ddl.py](scripts/athena/athena_ddl.py) | Reads each contract. It runs `CREATE TABLE ... TBLPROPERTIES ('table_type'='ICEBERG')` the first time. On later runs it runs `ALTER TABLE ADD / CHANGE / DROP COLUMN` so the table matches the contract. Then it puts the contract's LF-tags on the table and on each column. |
 
 ## Repo layout
@@ -72,9 +72,8 @@ envs/common.tfvars, dev, prod     project_name, region, environment
 lf-resources/lf-roles.yml         reader roles: who can assume them, LF permissions, tag expression
 lf-resources/lf-tags.json         tag keys + allowed values
 scripts/athena/athena_ddl.py      contract -> Iceberg table DDL + LF-tags
-scripts/lambda/start_load.py      Lambda: batch manifest -> PENDING rows -> start Glue
-scripts/glue/load_batches.py      Glue job: PENDING batches -> dedup -> MERGE -> LOADED / FAILED
-scripts/gen_test_data.py          writes random test-data/batch-<yyyymmddhhmmss>/ (gitignored)
+scripts/lambda/start_load.py      Lambda: batch receipt -> PENDING rows -> start Glue
+scripts/glue/load_batches.py      Glue job: one batch (--BATCH_ID) -> dedup -> MERGE -> LOADED / FAILED
 terraform/                        root: backend, provider, variables, outputs, main.tf
   01-setting-up-lf-and-s3/        Iceberg, landing, scripts + logs buckets, LF admins, Iceberg bucket registration
   02-create-database/             Glue database (tables come from scripts/athena/athena_ddl.py)
@@ -123,15 +122,16 @@ Columns that don't match a role's tags are left out of that role's query results
 For now, only `customers`, `conversations`, `participants` and `messages` are loaded (`load_tables` in [glue-job.tf](terraform/05-load-data/glue-job.tf)).
 
 ```
-ETL team ─► s3://<prefix>-landing/<batch_id>/<table>/part-*.parquet
-            s3://<prefix>-landing/<batch_id>/<table>/_manifest.json   (files + row_count)
-            s3://<prefix>-landing/<batch_id>/_manifest.json           (status per table, uploaded LAST)
-                 │ S3 event on *_manifest.json, Lambda skips the table ones
+ETL team ─► s3://<prefix>-landing/<batch_id>/<table>.parquet          (x4 tables, one flat folder)
+            s3://<prefix>-landing/<batch_id>/<table>.receipt.json    (files + row_count)
+            s3://<prefix>-landing/<batch_id>/_receipt.json           (status per table, uploaded LAST)
+                 │ S3 event, only on *_receipt.json
+                 │ Lambda checks every table receipt + file is there (3 retries, 5s apart)
                  ▼
             Lambda start_load ──put (table, batch) PENDING, only if new──► DynamoDB batches
-                 │ start Glue (busy? Lambda errors, AWS retries it in ~1-2 min)       ▲
-                 ▼                                                                   │ read PENDING
-            Glue load_batches (max 1 run, role glue-worker) ─────────────────────────┘ set LOADED / FAILED
+                 │ start Glue --BATCH_ID <batch_id> (busy? the run waits in queue)     ▲
+                 ▼                                                                   │ read this batch's PENDING rows
+            Glue load_batches (1 run per batch, 1 at a time, role glue-worker) ──────┘ set LOADED / FAILED
                  │ cast to table columns → latest row per key → MERGE
                  ▼
             Iceberg tables
@@ -142,22 +142,19 @@ Duplicates are stopped at three levels:
 2. **Same key twice in one batch.** Only the row with the latest `updated_on` is kept.
 3. **Row already in the table.** `MERGE` on the primary key only updates when `updated_on` is newer, so re-loading a batch changes nothing.
 
-A batch is named `batch-<yyyymmddhhmmss>`, so sorting by `batch_id` = oldest first. Its manifests:
-- `<batch_id>/<table>/_manifest.json`: `{"batch_id": ..., "table": "messages", "files": ["part-0000.parquet"], "row_count": 26}`
-- `<batch_id>/_manifest.json`: `{"batch_id": ..., "tables": {"messages": {"status": "SUCCESS", "row_count": 26}, ...}}`. Only `SUCCESS` tables are loaded.
+A batch is named `batch-<yyyymmddhhmmss>`, so sorting by `batch_id` = oldest first. Its receipts:
+- `<batch_id>/<table>.receipt.json`: `{"batch_id": ..., "table": "messages", "files": ["messages.parquet"], "row_count": 26}`
+- `<batch_id>/_receipt.json`: `{"batch_id": ..., "tables": {"messages": {"status": "SUCCESS", "row_count": 26}, ...}}`. Only `SUCCESS` tables are loaded. A table whose receipt or files are still missing after 3 retries (5s apart) is set to `FAILED`.
 
-**Try it with test batches** (after a GHA apply; the bucket name is the `landing_bucket` output). Change `SEED` / `N_BATCHES` at the top of [gen_test_data.py](scripts/gen_test_data.py) for other data:
+**Try it with test batches** (after a GHA apply; the bucket name is the `landing_bucket` output). `test-data/gen_test_data.py` (gitignored) writes the batches, and with a bucket also uploads them: parquet first, then table receipts, then `_receipt.json` last. Change `SEED` / `N_BATCHES` at its top for other data:
 ```bash
-python3 scripts/gen_test_data.py
-for d in test-data/batch-2*; do
-  b=$(basename "$d")
-  aws s3 cp "$d" "s3://<landing_bucket>/$b/" --recursive --exclude _manifest.json   # data + table manifests
-  aws s3 cp "$d/_manifest.json" "s3://<landing_bucket>/$b/_manifest.json"           # batch manifest LAST
-done
+python3 test-data/gen_test_data.py                    # write only
+python3 test-data/gen_test_data.py <landing_bucket>   # write + upload
+python3 test-data/show_batch.py                       # first rows of each parquet in the newest batch
 ```
 Then check the `batches` table in DynamoDB, and query in Athena. Each batch has one message twice (older version first), so `messages` gets 1 row less per batch than the file has. Customers that come back in a later batch are updated, not duplicated.
 
-**Re-running a FAILED batch:** fix the files, set its `status` back to `PENDING` in DynamoDB, and start the Glue job by hand.
+**Re-running a FAILED batch:** fix the files, set its `status` back to `PENDING` in DynamoDB, and start the Glue job by hand with the job parameter `--BATCH_ID <batch_id>`.
 
 ---
 
