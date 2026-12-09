@@ -5,6 +5,6 @@ tf-commands
 .venv/
 __pycache__/
 login-info
-test-data/
+test-data/data/
 scripts/gen_test_data.py
 notes.sh
